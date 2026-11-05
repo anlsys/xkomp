@@ -1,3 +1,5 @@
+# include <algorithm>
+# include <chrono>
 # include <omp.h>
 
 # include <xkomp/xkomp.h>
@@ -171,7 +173,15 @@ body_omp_task(
     assert(thread);
     assert(thread->team);
 
+    // if recording for the cgir `critical-path` pass, time the body: its
+    // recorded command keeps that duration (see below)
+    const bool measure = (task->flags & TASK_FLAG_RECORD) &&
+                         (task->parent->flags & TASK_FLAG_GRAPH_MEASURE_COMMAND);
+    const auto t0 = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
     body_omp_task_run(task);
+    const uint64_t duration = measure ?
+        (uint64_t) std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            std::chrono::steady_clock::now() - t0).count()) : 0;
 
     // if recording, insert a new command for replay
     if (task->flags & TASK_FLAG_RECORD)
@@ -222,6 +232,7 @@ body_omp_task(
         cmdrec->command.prog.args               = kargs_from_task(task);   // void** (&value slots, or [tt]) for the JIT path
         cmdrec->command.prog.n_args             = kargs_nslots(task);
         cmdrec->command.prog._args_owned        = false;  // owned by the task's data environment
+        cmdrec->command.duration                = duration;
     }
 }
 

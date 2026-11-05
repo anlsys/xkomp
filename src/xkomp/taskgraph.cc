@@ -36,7 +36,13 @@ xkomp_taskgraph_begin(
     if (taskgraph.rc == 1)
     {
         constexpr bool execute_commands = true;
-        xkomp->runtime.task_dependency_graph_record_start(&taskgraph.tdg, execute_commands);
+
+        /* the `critical-path` pass weighs commands by their duration: time
+         * them now, while recording, so that the pass has them when the graph
+         * is optimized and no replay is ever timed for it */
+        const bool measure_commands = XKRT_SUPPORT_AUTOTUNING &&
+            (xkomp->env.OMP_TASKGRAPH_OPT & cgir::COMMAND_GRAPH_PASS_CRITICAL_PATH_BIT) != 0;
+        xkomp->runtime.task_dependency_graph_record_start(&taskgraph.tdg, execute_commands, measure_commands);
     }
     else
     {
@@ -50,6 +56,14 @@ xkomp_taskgraph_begin(
 
             /* optimize the CG with the passes selected by OMP_TASKGRAPH_OPT */
             taskgraph.cg.optimize(xkomp->env.OMP_TASKGRAPH_OPT);
+
+            /* the durations were all measured while recording: a command
+             * without one (one the drivers cannot time) weighs nothing */
+            if (taskgraph.cg.durations_wanted)
+            {
+                LOGGER_INFO("critical path: some commands have no duration measured while recording: they weigh nothing");
+                taskgraph.cg.durations_wanted = false;
+            }
         }
 
         /* replay the CG */
